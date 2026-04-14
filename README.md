@@ -14,7 +14,8 @@ Local-first web chat agent MVP with a `Next.js` frontend and `FastAPI` backend.
 - Multiple conversations with sidebar history
 - Persistent SQLite storage
 - Streaming assistant responses
-- Backend-only OpenAI API integration
+- Backend-only model integration
+- Switchable provider layer for OpenAI-compatible APIs and Ollama
 
 ## Backend Setup
 
@@ -52,8 +53,45 @@ cd frontend
 npm run test
 ```
 
+## Model Provider Options
+
+### 1. Stub mode
+
+Good for UI development without any model service:
+
+```env
+BACKEND_LLM_PROVIDER=stub
+```
+
+### 2. OpenAI-compatible API
+
+Works for OpenAI and many compatible gateways or self-hosted APIs:
+
+```env
+BACKEND_LLM_PROVIDER=openai_compatible
+BACKEND_LLM_BASE_URL=https://your-endpoint.example/v1
+BACKEND_LLM_API_KEY=your_api_key
+BACKEND_LLM_MODEL=your_model_name
+```
+
+If you are using standard OpenAI directly, you can also keep using:
+
+```env
+BACKEND_OPENAI_API_KEY=your_openai_api_key
+BACKEND_OPENAI_MODEL=gpt-4.1-mini
+```
+
+### 3. Ollama
+
+For a local open-source model through Ollama:
+
+```env
+BACKEND_LLM_PROVIDER=ollama
+BACKEND_LLM_BASE_URL=http://127.0.0.1:11434
+BACKEND_LLM_MODEL=qwen2.5:7b
+```
+
 ## Notes
 
-- Set `BACKEND_OPENAI_API_KEY` in `.env` to use the real OpenAI model.
-- If no API key is set, the backend falls back to a local stub reply for development.
+- If no provider credentials are configured, the backend falls back to a local stub reply for development.
 - Conversation titles update from the first user message while the title is still `New Chat`.

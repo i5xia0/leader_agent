@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+import json
 
+import httpx
 from openai import AsyncOpenAI
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.core.config import Settings, settings
 from app.db.models import Message
 from app.services import conversation_service, title_service
 
@@ -22,29 +24,83 @@ async def stream_reply(session: Session, conversation_id: str, content: str) -> 
 
     history = conversation_service.list_messages(session, conversation_id)
     chunks: list[str] = []
+    provider_history = _to_openai_messages(history)
+    provider = resolve_provider(settings)
 
-    if settings.openai_api_key:
-        client = AsyncOpenAI(api_key=settings.openai_api_key)
-        stream = await client.chat.completions.create(
-            model=settings.openai_model,
-            messages=_to_openai_messages(history),
-            stream=True,
-        )
-
-        async for event in stream:
-            delta = event.choices[0].delta.content or ""
-            if not delta:
-                continue
-
-            chunks.append(delta)
-            yield delta
+    if provider == "openai_compatible":
+        iterator = stream_openai_compatible_reply(settings, provider_history)
+    elif provider == "ollama":
+        iterator = stream_ollama_reply(settings, provider_history)
     else:
-        reply = _build_stub_reply(content)
-        chunks.append(reply)
-        yield reply
+        iterator = stream_stub_reply(content)
+
+    async for chunk in iterator:
+        chunks.append(chunk)
+        yield chunk
 
     assistant_reply = "".join(chunks)
     conversation_service.create_message(session, conversation, "assistant", assistant_reply)
+
+
+def resolve_provider(active_settings: Settings) -> str:
+    return active_settings.effective_llm_provider
+
+
+async def stream_openai_compatible_reply(
+    active_settings: Settings,
+    history: list[dict[str, str]],
+    *,
+    client_factory=AsyncOpenAI,
+) -> AsyncIterator[str]:
+    client_kwargs = {"api_key": active_settings.effective_llm_api_key or "not-needed"}
+    if active_settings.llm_base_url:
+        client_kwargs["base_url"] = active_settings.llm_base_url
+
+    client = client_factory(**client_kwargs)
+    stream = await client.chat.completions.create(
+        model=active_settings.effective_llm_model,
+        messages=history,
+        stream=True,
+    )
+
+    async for event in stream:
+        delta = event.choices[0].delta.content or ""
+        if delta:
+            yield delta
+
+
+async def stream_ollama_reply(
+    active_settings: Settings,
+    history: list[dict[str, str]],
+    *,
+    client_factory=httpx.AsyncClient,
+) -> AsyncIterator[str]:
+    base_url = (active_settings.llm_base_url or "http://127.0.0.1:11434").rstrip("/")
+
+    async with client_factory(base_url=base_url, timeout=60.0) as client:
+        async with client.stream(
+            "POST",
+            "/api/chat",
+            json={
+                "model": active_settings.effective_llm_model,
+                "messages": history,
+                "stream": True,
+            },
+        ) as response:
+            response.raise_for_status()
+
+            async for line in response.aiter_lines():
+                if not line:
+                    continue
+
+                payload = json.loads(line)
+                content = payload.get("message", {}).get("content", "")
+                if content:
+                    yield content
+
+
+async def stream_stub_reply(content: str) -> AsyncIterator[str]:
+    yield _build_stub_reply(content)
 
 
 def _to_openai_messages(history: list[Message]) -> list[dict[str, str]]:
