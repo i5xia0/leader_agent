@@ -19,7 +19,13 @@ export function MessageThread({ messages }: MessageThreadProps) {
       {messages.map((message) => (
         <article className={`message message--${message.role}`} key={message.id}>
           <div className="message__role">{message.role === "user" ? "You" : "Assistant"}</div>
-          <div className="message__content">{message.content || "…"}</div>
+          {message.thinking && (
+            <details className="message__thinking" open={!message.content}>
+              <summary>Thinking…</summary>
+              <div className="message__thinking-content">{message.thinking}</div>
+            </details>
+          )}
+          <div className="message__content">{message.content || (!message.thinking ? "…" : "")}</div>
         </article>
       ))}
     </div>

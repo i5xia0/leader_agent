@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { createConversation, listConversations, listMessages, streamMessage } from "./api";
+import { createConversation, listConversations, listMessages, streamMessage, StreamChunk } from "./api";
 import { ConversationSummary, Message } from "./types";
 
 function buildDraftAssistantMessage(conversationId: string): Message {
@@ -120,14 +120,16 @@ export function useChatApp() {
           [conversationId]: [...(current[conversationId] ?? []), userMessage, assistantDraft],
         }));
 
-        await streamMessage(conversationId, content, (chunk) => {
+        await streamMessage(conversationId, content, (chunk: StreamChunk) => {
           setMessagesByConversation((current) => ({
             ...current,
-            [conversationId!]: (current[conversationId!] ?? []).map((message) =>
-              message.id === assistantDraft.id
-                ? { ...message, content: `${message.content}${chunk}` }
-                : message,
-            ),
+            [conversationId!]: (current[conversationId!] ?? []).map((message) => {
+              if (message.id !== assistantDraft.id) return message;
+              if (chunk.type === "thinking") {
+                return { ...message, thinking: `${message.thinking ?? ""}${chunk.text}` };
+              }
+              return { ...message, content: `${message.content}${chunk.text}` };
+            }),
           }));
         });
 

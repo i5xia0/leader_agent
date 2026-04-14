@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from app.db.session import get_session
+from app.db.session import SessionLocal, get_session
 from app.schemas.messages import MessageCreate, MessageRead
 from app.services import chat_service, conversation_service
 
@@ -35,7 +35,16 @@ async def stream_message(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
 
     async def event_stream():
-        async for chunk in chat_service.stream_reply(session, conversation_id, payload.content):
-            yield chunk
+        # Create a dedicated session for the generator lifetime.
+        # The DI-injected session is closed when the endpoint returns,
+        # which happens *before* the stream finishes sending.
+        stream_session = SessionLocal()
+        try:
+            async for chunk in chat_service.stream_reply(
+                stream_session, conversation_id, payload.content
+            ):
+                yield chunk
+        finally:
+            stream_session.close()
 
-    return StreamingResponse(event_stream(), media_type="text/plain")
+    return StreamingResponse(event_stream(), media_type="application/x-ndjson")

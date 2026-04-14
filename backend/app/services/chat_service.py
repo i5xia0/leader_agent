@@ -25,7 +25,7 @@ async def stream_reply(session: Session, conversation_id: str, content: str) -> 
         conversation_service.update_conversation_title(session, conversation, generated_title)
 
     history = conversation_service.list_messages(session, conversation_id)
-    chunks: list[str] = []
+    content_chunks: list[str] = []
     provider_history = _to_openai_messages(history)
     provider = resolve_provider(settings)
 
@@ -38,21 +38,25 @@ async def stream_reply(session: Session, conversation_id: str, content: str) -> 
 
     try:
         async for chunk in iterator:
-            chunks.append(chunk)
             yield chunk
+            parsed = json.loads(chunk)
+            if parsed.get("type") == "content":
+                content_chunks.append(parsed["text"])
     except httpx.HTTPStatusError as error:
         error_message = _build_provider_error_message(
             provider=provider,
             status_code=error.response.status_code,
         )
-        chunks.append(error_message)
-        yield error_message
+        error_chunk = json.dumps({"type": "error", "text": error_message}, ensure_ascii=False) + "\n"
+        content_chunks.append(error_message)
+        yield error_chunk
     except (httpx.HTTPError, OpenAIAuthenticationError, OpenAIAPIError):
         error_message = _build_provider_error_message(provider=provider)
-        chunks.append(error_message)
-        yield error_message
+        error_chunk = json.dumps({"type": "error", "text": error_message}, ensure_ascii=False) + "\n"
+        content_chunks.append(error_message)
+        yield error_chunk
 
-    assistant_reply = "".join(chunks)
+    assistant_reply = "".join(content_chunks)
     conversation_service.create_message(session, conversation, "assistant", assistant_reply)
 
 
@@ -80,7 +84,7 @@ async def stream_openai_compatible_reply(
     async for event in stream:
         delta = event.choices[0].delta.content or ""
         if delta:
-            yield delta
+            yield json.dumps({"type": "content", "text": delta}, ensure_ascii=False) + "\n"
 
 
 async def stream_ollama_reply(
@@ -116,17 +120,24 @@ async def stream_ollama_reply(
                     continue
 
                 payload = json.loads(line)
-                content = payload.get("message", {}).get("content", "")
+                message = payload.get("message", {})
+                thinking = message.get("thinking", "")
+                content = message.get("content", "")
+                if thinking:
+                    yield json.dumps({"type": "thinking", "text": thinking}, ensure_ascii=False) + "\n"
                 if content:
-                    yield content
+                    yield json.dumps({"type": "content", "text": content}, ensure_ascii=False) + "\n"
 
 
 async def stream_stub_reply(content: str) -> AsyncIterator[str]:
-    yield _build_stub_reply(content)
+    yield json.dumps({"type": "content", "text": _build_stub_reply(content)}, ensure_ascii=False) + "\n"
+
+
+_SYSTEM_PROMPT = "You are a helpful assistant. Answer the user's questions accurately and thoroughly."
 
 
 def _to_openai_messages(history: list[Message]) -> list[dict[str, str]]:
-    messages: list[dict[str, str]] = []
+    messages: list[dict[str, str]] = [{"role": "system", "content": _SYSTEM_PROMPT}]
     for item in history:
         if item.role not in {"system", "user", "assistant"}:
             continue

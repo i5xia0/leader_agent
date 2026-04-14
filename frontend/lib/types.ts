@@ -12,6 +12,7 @@ export interface Message {
   conversation_id: string;
   role: MessageRole;
   content: string;
+  thinking?: string;
   created_at: string;
 }
 

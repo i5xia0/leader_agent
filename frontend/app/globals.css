@@ -124,6 +124,27 @@ body {
   text-transform: uppercase;
 }
 
+.message__thinking {
+  margin-bottom: 8px;
+  border-left: 2px solid #4b5563;
+  padding-left: 12px;
+}
+
+.message__thinking summary {
+  font-size: 13px;
+  color: #9ca3af;
+  cursor: pointer;
+  user-select: none;
+}
+
+.message__thinking-content {
+  font-size: 13px;
+  color: #9ca3af;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  margin-top: 4px;
+}
+
 .message__content {
   line-height: 1.5;
   white-space: pre-wrap;

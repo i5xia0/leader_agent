@@ -34,10 +34,15 @@ export async function listMessages(conversationId: string): Promise<Message[]> {
   return parseJson<Message[]>(response);
 }
 
+export interface StreamChunk {
+  type: "thinking" | "content" | "error";
+  text: string;
+}
+
 export async function streamMessage(
   conversationId: string,
   content: string,
-  onChunk: (chunk: string) => void,
+  onChunk: (chunk: StreamChunk) => void,
 ): Promise<void> {
   const response = await fetch(`${API_BASE_URL}/api/v1/conversations/${conversationId}/messages/stream`, {
     method: "POST",
@@ -53,6 +58,7 @@ export async function streamMessage(
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
+  let buffer = "";
 
   while (true) {
     const { done, value } = await reader.read();
@@ -60,6 +66,17 @@ export async function streamMessage(
       break;
     }
 
-    onChunk(decoder.decode(value, { stream: true }));
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      try {
+        onChunk(JSON.parse(line) as StreamChunk);
+      } catch {
+        // ignore malformed lines
+      }
+    }
   }
 }
