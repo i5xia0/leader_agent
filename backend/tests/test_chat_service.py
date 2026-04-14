@@ -2,6 +2,8 @@ import asyncio
 import json
 from types import SimpleNamespace
 
+import httpx
+
 from app.services import chat_service
 
 
@@ -254,3 +256,23 @@ def test_stream_ollama_reply_sends_bearer_auth_when_api_key_exists() -> None:
 
     assert chunks == ["Hello"]
     assert captured["headers"] == {"Authorization": "Bearer ollama-cloud-secret"}
+
+
+def test_build_provider_error_message_for_auth_failure() -> None:
+    message = chat_service._build_provider_error_message(
+        provider="ollama",
+        status_code=401,
+    )
+
+    assert "authentication failed" in message
+    assert "BACKEND_LLM_API_KEY" in message
+
+
+def test_build_provider_error_message_for_generic_http_failure() -> None:
+    message = chat_service._build_provider_error_message(
+        provider="openai_compatible",
+        status_code=429,
+    )
+
+    assert "status 429" in message
+    assert "provider settings" in message

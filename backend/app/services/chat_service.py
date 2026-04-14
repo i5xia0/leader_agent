@@ -5,6 +5,8 @@ import json
 
 import httpx
 from openai import AsyncOpenAI
+from openai import APIError as OpenAIAPIError
+from openai import AuthenticationError as OpenAIAuthenticationError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, settings
@@ -34,9 +36,21 @@ async def stream_reply(session: Session, conversation_id: str, content: str) -> 
     else:
         iterator = stream_stub_reply(content)
 
-    async for chunk in iterator:
-        chunks.append(chunk)
-        yield chunk
+    try:
+        async for chunk in iterator:
+            chunks.append(chunk)
+            yield chunk
+    except httpx.HTTPStatusError as error:
+        error_message = _build_provider_error_message(
+            provider=provider,
+            status_code=error.response.status_code,
+        )
+        chunks.append(error_message)
+        yield error_message
+    except (httpx.HTTPError, OpenAIAuthenticationError, OpenAIAPIError):
+        error_message = _build_provider_error_message(provider=provider)
+        chunks.append(error_message)
+        yield error_message
 
     assistant_reply = "".join(chunks)
     conversation_service.create_message(session, conversation, "assistant", assistant_reply)
@@ -126,3 +140,16 @@ def _build_stub_reply(content: str) -> str:
     if content.strip().lower() == "hello":
         return "Hello from stub"
     return f"Stub reply: {content.strip()}"
+
+
+def _build_provider_error_message(*, provider: str, status_code: int | None = None) -> str:
+    if status_code == 401:
+        return (
+            f"{provider} authentication failed. "
+            "Please update BACKEND_LLM_API_KEY or switch BACKEND_LLM_PROVIDER=stub."
+        )
+
+    if status_code is not None:
+        return f"{provider} request failed with status {status_code}. Please check the model provider settings."
+
+    return f"{provider} request failed. Please check the model provider settings."
