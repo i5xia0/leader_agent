@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
+    "dev": "node --localstorage-file=/tmp/leader-agent-localstorage.json ./node_modules/next/dist/bin/next dev",
+    "build": "node --localstorage-file=/tmp/leader-agent-localstorage.json ./node_modules/next/dist/bin/next build",
+    "start": "node --localstorage-file=/tmp/leader-agent-localstorage.json ./node_modules/next/dist/bin/next start",
     "test": "vitest run"
   },
   "dependencies": {
