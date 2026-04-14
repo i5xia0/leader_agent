@@ -20,11 +20,11 @@ Local-first web chat agent MVP with a `Next.js` frontend and `FastAPI` backend.
 ## Backend Setup
 
 ```bash
+cp .env.example .env
 cd backend
 python3 -m venv ../.venv
 . ../.venv/bin/activate
 python -m pip install -e ".[dev]"
-cp ../.env.example ../.env
 uvicorn app.main:app --reload
 ```
 
@@ -104,3 +104,4 @@ BACKEND_LLM_API_KEY=your_ollama_cloud_key
 
 - If no provider credentials are configured, the backend falls back to a local stub reply for development.
 - Conversation titles update from the first user message while the title is still `New Chat`.
+- The backend accepts requests from `http://localhost:3000` and `http://127.0.0.1:3000` for local development.
