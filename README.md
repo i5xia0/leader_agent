@@ -91,6 +91,15 @@ BACKEND_LLM_BASE_URL=http://127.0.0.1:11434
 BACKEND_LLM_MODEL=qwen2.5:7b
 ```
 
+For Ollama Cloud with a cloud API key:
+
+```env
+BACKEND_LLM_PROVIDER=ollama
+BACKEND_LLM_BASE_URL=https://ollama.com
+BACKEND_LLM_MODEL=glm-5.1:cloud
+BACKEND_LLM_API_KEY=your_ollama_cloud_key
+```
+
 ## Notes
 
 - If no provider credentials are configured, the backend falls back to a local stub reply for development.

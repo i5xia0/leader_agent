@@ -76,8 +76,16 @@ async def stream_ollama_reply(
     client_factory=httpx.AsyncClient,
 ) -> AsyncIterator[str]:
     base_url = (active_settings.llm_base_url or "http://127.0.0.1:11434").rstrip("/")
+    client_kwargs: dict[str, object] = {
+        "base_url": base_url,
+        "timeout": 60.0,
+    }
+    if active_settings.effective_llm_api_key:
+        client_kwargs["headers"] = {
+            "Authorization": f"Bearer {active_settings.effective_llm_api_key}",
+        }
 
-    async with client_factory(base_url=base_url, timeout=60.0) as client:
+    async with client_factory(**client_kwargs) as client:
         async with client.stream(
             "POST",
             "/api/chat",

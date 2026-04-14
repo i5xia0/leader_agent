@@ -195,3 +195,62 @@ def test_stream_ollama_reply_reads_streaming_lines() -> None:
             "stream": True,
         },
     }
+
+
+def test_stream_ollama_reply_sends_bearer_auth_when_api_key_exists() -> None:
+    captured: dict[str, object] = {}
+
+    class FakeResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        async def aiter_lines(self):
+            yield json.dumps(
+                {
+                    "message": {"role": "assistant", "content": "Hello"},
+                    "done": False,
+                }
+            )
+
+    class FakeStreamContext:
+        async def __aenter__(self):
+            return FakeResponse()
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    class FakeClient:
+        def __init__(self, *, base_url, timeout, headers=None):
+            captured["base_url"] = base_url
+            captured["timeout"] = timeout
+            captured["headers"] = headers
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        def stream(self, method, path, json):
+            captured["request"] = {"method": method, "path": path, "json": json}
+            return FakeStreamContext()
+
+    settings = DummySettings(
+        llm_provider="ollama",
+        llm_base_url="https://ollama.com",
+        llm_api_key="ollama-cloud-secret",
+        llm_model="glm-5.1:cloud",
+    )
+
+    chunks = asyncio.run(
+        collect_chunks(
+            chat_service.stream_ollama_reply(
+                settings,
+                [{"role": "user", "content": "Hello"}],
+                client_factory=FakeClient,
+            )
+        )
+    )
+
+    assert chunks == ["Hello"]
+    assert captured["headers"] == {"Authorization": "Bearer ollama-cloud-secret"}
