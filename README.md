@@ -16,6 +16,7 @@ Local-first web chat agent MVP with a `Next.js` frontend and `FastAPI` backend.
 - Streaming assistant responses
 - Backend-only model integration
 - Switchable provider layer for OpenAI-compatible APIs and Ollama
+- Minimal single-agent workflow for customer-support style replies
 
 ## Backend Setup
 
@@ -52,6 +53,26 @@ python -m pytest
 cd frontend
 npm run test
 ```
+
+## Minimal Agent Mode
+
+The backend now runs a small agent workflow instead of passing user input straight to the model.
+
+Current stages:
+
+1. classify the latest user message
+2. choose a reply policy
+3. generate a reply draft
+4. validate the draft with simple guardrails
+5. store and stream the final assistant reply
+
+This is intentionally small. It is a real single-agent workflow, but it still has clear limits:
+
+- no tool calling
+- no knowledge retrieval
+- no order lookup
+- no multi-agent collaboration
+- only a small rule-based intent set in the first version
 
 ## Model Provider Options
 

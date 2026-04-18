@@ -1,3 +1,5 @@
+import json
+
 from app.db import models
 
 
@@ -15,7 +17,9 @@ def test_stream_endpoint_persists_user_and_assistant_messages(client, seeded_con
     )
 
     assert response.status_code == 200
-    assert "Hello from stub" in response.text
+    payload = json.loads(response.text.strip())
+    assert payload["type"] == "content"
+    assert "继续帮您处理" in payload["text"]
 
 
 def test_stream_endpoint_returns_404_for_missing_conversation(client) -> None:
@@ -50,4 +54,3 @@ def test_seed_fixture_sanity(session, seeded_conversation) -> None:
     )
 
     assert len(messages) == 2
-

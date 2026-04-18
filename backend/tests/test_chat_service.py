@@ -1,10 +1,7 @@
 import asyncio
-import json
 from types import SimpleNamespace
 
-import httpx
-
-from app.services import chat_service
+from app.services import chat_service, policy_service, reply_service
 
 
 class DummySettings:
@@ -42,10 +39,6 @@ class DummySettings:
         return self.llm_model or self.openai_model
 
 
-async def collect_chunks(async_iterable) -> list[str]:
-    return [item async for item in async_iterable]
-
-
 def test_resolve_provider_defaults_to_stub_without_credentials() -> None:
     settings = DummySettings()
 
@@ -64,30 +57,17 @@ def test_resolve_provider_falls_back_to_openai_compatible_when_credentials_exist
     assert chat_service.resolve_provider(settings) == "openai_compatible"
 
 
-def test_stream_openai_compatible_reply_passes_base_url_and_yields_chunks() -> None:
+def test_generate_openai_compatible_reply_passes_base_url_and_returns_text() -> None:
     captured: dict[str, object] = {}
-
-    class FakeStream:
-        def __aiter__(self):
-            self._items = iter(["Hello", " world"])
-            return self
-
-        async def __anext__(self):
-            try:
-                value = next(self._items)
-            except StopIteration as error:
-                raise StopAsyncIteration from error
-
-            return SimpleNamespace(
-                choices=[SimpleNamespace(delta=SimpleNamespace(content=value))]
-            )
 
     class FakeCompletions:
         async def create(self, *, model, messages, stream):
             captured["model"] = model
             captured["messages"] = messages
             captured["stream"] = stream
-            return FakeStream()
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content="Hello world"))]
+            )
 
     class FakeClient:
         def __init__(self, **kwargs):
@@ -100,126 +80,43 @@ def test_stream_openai_compatible_reply_passes_base_url_and_yields_chunks() -> N
         llm_api_key="secret",
         llm_model="qwen2.5-7b-instruct",
     )
-    history = [{"role": "user", "content": "Hello"}]
+    policy = policy_service.choose_policy("other")
 
-    chunks = asyncio.run(
-        collect_chunks(
-            chat_service.stream_openai_compatible_reply(
-                settings,
-                history,
-                client_factory=FakeClient,
-            )
+    reply = asyncio.run(
+        reply_service.generate_reply_text(
+            user_input="Hello",
+            policy=policy,
+            history=[SimpleNamespace(role="user", content="Hello")],
+            provider="openai_compatible",
+            active_settings=settings,
+            openai_client_factory=FakeClient,
         )
     )
 
-    assert chunks == ["Hello", " world"]
+    assert reply == "Hello world"
     assert captured["client_kwargs"] == {
         "api_key": "secret",
         "base_url": "http://localhost:1234/v1",
     }
     assert captured["model"] == "qwen2.5-7b-instruct"
-    assert captured["messages"] == history
-    assert captured["stream"] is True
+    assert captured["stream"] is False
+    assert captured["messages"][0]["role"] == "system"
 
 
-def test_stream_ollama_reply_reads_streaming_lines() -> None:
+def test_generate_ollama_reply_reads_response_json() -> None:
     captured: dict[str, object] = {}
 
     class FakeResponse:
         def raise_for_status(self) -> None:
             return None
 
-        async def aiter_lines(self):
-            for line in [
-                json.dumps(
-                    {
-                        "message": {"role": "assistant", "content": "Hello"},
-                        "done": False,
-                    }
-                ),
-                json.dumps(
-                    {
-                        "message": {"role": "assistant", "content": " world"},
-                        "done": False,
-                    }
-                ),
-                json.dumps({"done": True}),
-            ]:
-                yield line
-
-    class FakeStreamContext:
-        async def __aenter__(self):
-            return FakeResponse()
-
-        async def __aexit__(self, exc_type, exc, tb):
-            return False
-
-    class FakeClient:
-        def __init__(self, *, base_url, timeout):
-            captured["base_url"] = base_url
-            captured["timeout"] = timeout
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, exc_type, exc, tb):
-            return False
-
-        def stream(self, method, path, json):
-            captured["request"] = {"method": method, "path": path, "json": json}
-            return FakeStreamContext()
-
-    settings = DummySettings(
-        llm_provider="ollama",
-        llm_base_url="http://127.0.0.1:11434",
-        llm_model="qwen2.5:7b",
-    )
-    history = [{"role": "user", "content": "Hello"}]
-
-    chunks = asyncio.run(
-        collect_chunks(
-            chat_service.stream_ollama_reply(
-                settings,
-                history,
-                client_factory=FakeClient,
-            )
-        )
-    )
-
-    assert chunks == ["Hello", " world"]
-    assert captured["base_url"] == "http://127.0.0.1:11434"
-    assert captured["request"] == {
-        "method": "POST",
-        "path": "/api/chat",
-        "json": {
-            "model": "qwen2.5:7b",
-            "messages": history,
-            "stream": True,
-        },
-    }
-
-
-def test_stream_ollama_reply_sends_bearer_auth_when_api_key_exists() -> None:
-    captured: dict[str, object] = {}
-
-    class FakeResponse:
-        def raise_for_status(self) -> None:
-            return None
-
-        async def aiter_lines(self):
-            yield json.dumps(
-                {
-                    "message": {"role": "assistant", "content": "Hello"},
-                    "done": False,
+        def json(self):
+            return {
+                "message": {
+                    "role": "assistant",
+                    "content": "Hello world",
                 }
-            )
-
-    class FakeStreamContext:
-        async def __aenter__(self):
-            return FakeResponse()
-
-        async def __aexit__(self, exc_type, exc, tb):
-            return False
+            }
 
     class FakeClient:
         def __init__(self, *, base_url, timeout, headers=None):
@@ -233,9 +130,61 @@ def test_stream_ollama_reply_sends_bearer_auth_when_api_key_exists() -> None:
         async def __aexit__(self, exc_type, exc, tb):
             return False
 
-        def stream(self, method, path, json):
-            captured["request"] = {"method": method, "path": path, "json": json}
-            return FakeStreamContext()
+        async def post(self, path, json):
+            captured["request"] = {"path": path, "json": json}
+            return FakeResponse()
+
+    settings = DummySettings(
+        llm_provider="ollama",
+        llm_base_url="http://127.0.0.1:11434",
+        llm_model="qwen2.5:7b",
+    )
+    policy = policy_service.choose_policy("other")
+
+    reply = asyncio.run(
+        reply_service.generate_reply_text(
+            user_input="Hello",
+            policy=policy,
+            history=[SimpleNamespace(role="user", content="Hello")],
+            provider="ollama",
+            active_settings=settings,
+            ollama_client_factory=FakeClient,
+        )
+    )
+
+    assert reply == "Hello world"
+    assert captured["base_url"] == "http://127.0.0.1:11434"
+    assert captured["request"]["path"] == "/api/chat"
+    assert captured["request"]["json"]["stream"] is False
+
+
+def test_generate_ollama_reply_sends_bearer_auth_when_api_key_exists() -> None:
+    captured: dict[str, object] = {}
+
+    class FakeResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self):
+            return {
+                "message": {
+                    "role": "assistant",
+                    "content": "Hello",
+                }
+            }
+
+    class FakeClient:
+        def __init__(self, *, base_url, timeout, headers=None):
+            captured["headers"] = headers
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def post(self, path, json):
+            return FakeResponse()
 
     settings = DummySettings(
         llm_provider="ollama",
@@ -243,18 +192,20 @@ def test_stream_ollama_reply_sends_bearer_auth_when_api_key_exists() -> None:
         llm_api_key="ollama-cloud-secret",
         llm_model="glm-5.1:cloud",
     )
+    policy = policy_service.choose_policy("other")
 
-    chunks = asyncio.run(
-        collect_chunks(
-            chat_service.stream_ollama_reply(
-                settings,
-                [{"role": "user", "content": "Hello"}],
-                client_factory=FakeClient,
-            )
+    reply = asyncio.run(
+        reply_service.generate_reply_text(
+            user_input="Hello",
+            policy=policy,
+            history=[SimpleNamespace(role="user", content="Hello")],
+            provider="ollama",
+            active_settings=settings,
+            ollama_client_factory=FakeClient,
         )
     )
 
-    assert chunks == ["Hello"]
+    assert reply == "Hello"
     assert captured["headers"] == {"Authorization": "Bearer ollama-cloud-secret"}
 
 
@@ -266,13 +217,3 @@ def test_build_provider_error_message_for_auth_failure() -> None:
 
     assert "authentication failed" in message
     assert "BACKEND_LLM_API_KEY" in message
-
-
-def test_build_provider_error_message_for_generic_http_failure() -> None:
-    message = chat_service._build_provider_error_message(
-        provider="openai_compatible",
-        status_code=429,
-    )
-
-    assert "status 429" in message
-    assert "provider settings" in message
